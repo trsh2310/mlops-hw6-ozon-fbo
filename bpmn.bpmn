@@ -1,0 +1,301 @@
+<?xml version='1.0' encoding='utf-8'?>
+<bpmn:definitions xmlns:bioc="http://bpmn.io/schema/bpmn/biocolor/1.0" xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="RecommendationsDefinitions" targetNamespace="https://example.org/fbo-replenishment">
+  <bpmn:message id="Request" name="Товар, кластер, 7 дней" />
+  <bpmn:message id="Result" name="Количество или статус" />
+  <bpmn:collaboration id="Collaboration">
+    <bpmn:participant id="SellerPool" name="Продавец Ozon" processRef="Seller" />
+    <bpmn:participant id="FboPool" name="Рекомендации пополнения FBO" processRef="Fbo" />
+    <bpmn:messageFlow id="RequestMessage" sourceRef="SendRequest" targetRef="RequestReceived" messageRef="Request" />
+    <bpmn:messageFlow id="ResultMessage" sourceRef="SendResult" targetRef="ReadResult" messageRef="Result" />
+  </bpmn:collaboration>
+  <bpmn:process id="Seller" isExecutable="false">
+    <bpmn:startEvent id="SellerStart" name="Нужно пополнить товар">
+      <bpmn:outgoing>SellerSelects</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:sendTask id="SendRequest" name="Выбрать товар и кластер, запросить расчёт на 7 дней" messageRef="Request">
+      <bpmn:incoming>SellerSelects</bpmn:incoming>
+      <bpmn:outgoing>SellerWaits</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:receiveTask id="ReadResult" name="Получить рекомендацию или статус" messageRef="Result">
+      <bpmn:incoming>SellerWaits</bpmn:incoming>
+      <bpmn:outgoing>SellerDone</bpmn:outgoing>
+    </bpmn:receiveTask>
+    <bpmn:endEvent id="SellerEnd" name="Результат получен">
+      <bpmn:incoming>SellerDone</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="SellerSelects" sourceRef="SellerStart" targetRef="SendRequest" />
+    <bpmn:sequenceFlow id="SellerWaits" sourceRef="SendRequest" targetRef="ReadResult" />
+    <bpmn:sequenceFlow id="SellerDone" sourceRef="ReadResult" targetRef="SellerEnd" />
+  </bpmn:process>
+  <bpmn:process id="Fbo" isExecutable="false">
+    <bpmn:laneSet id="Lanes">
+      <bpmn:lane id="ApiLane" name="Сервис рекомендации FBO">
+        <bpmn:flowNodeRef>RequestReceived</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>LoadSnapshot</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ForecastGate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Convert</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Fallback</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Merge</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Save</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>SendResult</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="MlLane" name="Сервис прогноза спроса">
+        <bpmn:flowNodeRef>Forecast</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="TrainingLane" name="Пайплайн данных и обучения">
+        <bpmn:flowNodeRef>HorizonEnded</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>RecordFact</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>FactRecorded</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="RequestReceived" name="Запрос получен">
+      <bpmn:outgoing>BeginCalculation</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="RequestReceivedDefinition" messageRef="Request" />
+    </bpmn:startEvent>
+    <bpmn:serviceTask id="LoadSnapshot" name="Загрузить снимок пополнения">
+      <bpmn:documentation>Загрузить снимок по продавцу, товару и кластеру. Один ключ снимка используется для прогноза, формулы и регистрации исхода.</bpmn:documentation>
+      <bpmn:incoming>BeginCalculation</bpmn:incoming>
+      <bpmn:outgoing>CalculateForecast</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Forecast" name="Рассчитать прогноз спроса">
+      <bpmn:documentation>Вызвать Сервис прогноза спроса. Вернуть p10, p50, p90 и версию или статус ошибки. При таймауте в 1 с вызывающий сервис фиксирует отсутствие прогноза.</bpmn:documentation>
+      <bpmn:incoming>CalculateForecast</bpmn:incoming>
+      <bpmn:outgoing>CheckForecast</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="ForecastGate" name="Прогноз пригоден?" default="UseFallback" gatewayDirection="Diverging">
+      <bpmn:documentation>Принять конечные неотрицательные квантили p10 ≤ p50 ≤ p90, полученные до таймаута, если (p90 − p10) / max(p50, 1) ≤ 1.</bpmn:documentation>
+      <bpmn:incoming>CheckForecast</bpmn:incoming>
+      <bpmn:outgoing>UseForecast</bpmn:outgoing>
+      <bpmn:outgoing>UseFallback</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Convert" name="Посчитать объём по p50">
+      <bpmn:documentation>Округлить спрос вверх, вычесть доступный остаток и подтверждённые единицы в пути к концу горизонта. Нижняя граница результата — 0. Если остаток или подтверждённые поступления неизвестны, вернуть статус без количества.</bpmn:documentation>
+      <bpmn:incoming>UseForecast</bpmn:incoming>
+      <bpmn:outgoing>JoinForecast</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Fallback" name="Применить правило по продажам">
+      <bpmn:documentation>Оценить спрос по средним продажам в дни с наличием и применить ту же формулу. Если дней полного наличия меньше семи или часть данных о запасах неизвестна, вернуть статус без количества.</bpmn:documentation>
+      <bpmn:incoming>UseFallback</bpmn:incoming>
+      <bpmn:outgoing>JoinFallback</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Merge" gatewayDirection="Converging">
+      <bpmn:incoming>JoinForecast</bpmn:incoming>
+      <bpmn:incoming>JoinFallback</bpmn:incoming>
+      <bpmn:outgoing>SaveCalculation</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Save" name="Записать исход расчёта">
+      <bpmn:documentation>Сохранить ключ снимка, границы горизонта, ответ модели при наличии, путь расчёта и показанный результат.</bpmn:documentation>
+      <bpmn:incoming>SaveCalculation</bpmn:incoming>
+      <bpmn:outgoing>DeliverResult</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:intermediateThrowEvent id="SendResult" name="Ответ отправлен">
+      <bpmn:incoming>DeliverResult</bpmn:incoming>
+      <bpmn:outgoing>WaitForFact</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="SendResultDefinition" messageRef="Result" />
+    </bpmn:intermediateThrowEvent>
+    <bpmn:intermediateCatchEvent id="HorizonEnded" name="Истекли 7 дней прогноза">
+      <bpmn:documentation>horizonEnd — конец седьмого полного календарного дня после даты запроса. Обработка исходов в пайплайне выполняется пакетно после закрытия данных.</bpmn:documentation>
+      <bpmn:incoming>WaitForFact</bpmn:incoming>
+      <bpmn:outgoing>ProcessFact</bpmn:outgoing>
+      <bpmn:timerEventDefinition id="HorizonTimerDefinition">
+        <bpmn:timeDate xsi:type="bpmn:tFormalExpression">horizonEnd</bpmn:timeDate>
+      </bpmn:timerEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:serviceTask id="RecordFact" name="Сопоставить расчёт с заказами и наличием">
+      <bpmn:documentation>Если товар был в наличии весь горизонт, сохранить число заказанных единиц. Иначе отметить, что спрос наблюдался не полностью.</bpmn:documentation>
+      <bpmn:incoming>ProcessFact</bpmn:incoming>
+      <bpmn:outgoing>FinishProcess</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="FactRecorded" name="Исход обработан">
+      <bpmn:incoming>FinishProcess</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="BeginCalculation" sourceRef="RequestReceived" targetRef="LoadSnapshot" />
+    <bpmn:sequenceFlow id="CalculateForecast" sourceRef="LoadSnapshot" targetRef="Forecast" />
+    <bpmn:sequenceFlow id="CheckForecast" sourceRef="Forecast" targetRef="ForecastGate" />
+    <bpmn:sequenceFlow id="UseForecast" sourceRef="ForecastGate" targetRef="Convert" name="Да">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">status = OK and spread &lt;= 1.0</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="UseFallback" sourceRef="ForecastGate" targetRef="Fallback" name="Нет · сбой или широкий интервал" />
+    <bpmn:sequenceFlow id="JoinForecast" sourceRef="Convert" targetRef="Merge" />
+    <bpmn:sequenceFlow id="JoinFallback" sourceRef="Fallback" targetRef="Merge" />
+    <bpmn:sequenceFlow id="SaveCalculation" sourceRef="Merge" targetRef="Save" />
+    <bpmn:sequenceFlow id="DeliverResult" sourceRef="Save" targetRef="SendResult" />
+    <bpmn:sequenceFlow id="WaitForFact" sourceRef="SendResult" targetRef="HorizonEnded" />
+    <bpmn:sequenceFlow id="ProcessFact" sourceRef="HorizonEnded" targetRef="RecordFact" />
+    <bpmn:sequenceFlow id="FinishProcess" sourceRef="RecordFact" targetRef="FactRecorded" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram" name="BPMN · Рекомендация пополнения товара на 7 дней в Ozon FBO">
+    <bpmndi:BPMNPlane id="DiagramPlane" bpmnElement="Collaboration">
+      <bpmndi:BPMNShape id="SellerPool_di" bpmnElement="SellerPool" isHorizontal="true" bioc:fill="#f5f8fc" bioc:stroke="#62748b">
+        <dc:Bounds x="35" y="95" width="1500" height="155" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="FboPool_di" bpmnElement="FboPool" isHorizontal="true" bioc:fill="#f8fafd" bioc:stroke="#62748b">
+        <dc:Bounds x="35" y="307" width="1500" height="523" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ApiLane_di" bpmnElement="ApiLane" isHorizontal="true" bioc:fill="#ffffff" bioc:stroke="#8392a5">
+        <dc:Bounds x="65" y="307" width="1470" height="206" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="MlLane_di" bpmnElement="MlLane" isHorizontal="true" bioc:fill="#f2faf8" bioc:stroke="#8392a5">
+        <dc:Bounds x="65" y="513" width="1470" height="130" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="TrainingLane_di" bpmnElement="TrainingLane" isHorizontal="true" bioc:fill="#f5f8fc" bioc:stroke="#8392a5">
+        <dc:Bounds x="65" y="643" width="1470" height="187" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="SellerStart_di" bpmnElement="SellerStart">
+        <dc:Bounds x="110" y="146" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="81" y="188" width="94" height="31" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="SendRequest_di" bpmnElement="SendRequest">
+        <dc:Bounds x="205" y="122" width="200" height="84" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ReadResult_di" bpmnElement="ReadResult">
+        <dc:Bounds x="1118" y="122" width="190" height="84" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="SellerEnd_di" bpmnElement="SellerEnd">
+        <dc:Bounds x="1450" y="146" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1423" y="188" width="90" height="30" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="RequestReceived_di" bpmnElement="RequestReceived">
+        <dc:Bounds x="110" y="356" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="88" y="400" width="80" height="31" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="LoadSnapshot_di" bpmnElement="LoadSnapshot">
+        <dc:Bounds x="220" y="332" width="164" height="84" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Forecast_di" bpmnElement="Forecast" bioc:fill="#d5f3ed" bioc:stroke="#18796e">
+        <dc:Bounds x="458" y="535" width="178" height="84" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ForecastGate_di" bpmnElement="ForecastGate">
+        <dc:Bounds x="701" y="349" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="665" y="310" width="120" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Convert_di" bpmnElement="Convert">
+        <dc:Bounds x="840" y="332" width="185" height="84" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Fallback_di" bpmnElement="Fallback" bioc:fill="#fff3dc" bioc:stroke="#b96c21">
+        <dc:Bounds x="840" y="420" width="185" height="76" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Merge_di" bpmnElement="Merge">
+        <dc:Bounds x="1097" y="349" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Save_di" bpmnElement="Save">
+        <dc:Bounds x="1190" y="332" width="166" height="84" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="SendResult_di" bpmnElement="SendResult">
+        <dc:Bounds x="1387" y="356" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1365" y="400" width="80" height="31" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="HorizonEnded_di" bpmnElement="HorizonEnded">
+        <dc:Bounds x="1387" y="703" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1360" y="746" width="90" height="28" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="RecordFact_di" bpmnElement="RecordFact">
+        <dc:Bounds x="1093" y="680" width="208" height="82" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="FactRecorded_di" bpmnElement="FactRecorded">
+        <dc:Bounds x="975" y="703" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="950" y="746" width="86" height="28" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="SellerSelects_di" bpmnElement="SellerSelects">
+        <di:waypoint x="146" y="164" />
+        <di:waypoint x="205" y="164" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="SellerWaits_di" bpmnElement="SellerWaits">
+        <di:waypoint x="405" y="164" />
+        <di:waypoint x="1118" y="164" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="SellerDone_di" bpmnElement="SellerDone">
+        <di:waypoint x="1308" y="164" />
+        <di:waypoint x="1450" y="164" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="BeginCalculation_di" bpmnElement="BeginCalculation">
+        <di:waypoint x="146" y="374" />
+        <di:waypoint x="220" y="374" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="CalculateForecast_di" bpmnElement="CalculateForecast">
+        <di:waypoint x="384" y="374" />
+        <di:waypoint x="419" y="374" />
+        <di:waypoint x="419" y="577" />
+        <di:waypoint x="458" y="577" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="CheckForecast_di" bpmnElement="CheckForecast">
+        <di:waypoint x="636" y="577" />
+        <di:waypoint x="666" y="577" />
+        <di:waypoint x="666" y="374" />
+        <di:waypoint x="701" y="374" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="UseForecast_di" bpmnElement="UseForecast">
+        <di:waypoint x="751" y="374" />
+        <di:waypoint x="840" y="374" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="769" y="353" width="47" height="19" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="UseFallback_di" bpmnElement="UseFallback">
+        <di:waypoint x="726" y="399" />
+        <di:waypoint x="726" y="458" />
+        <di:waypoint x="840" y="458" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="734" y="417" width="90" height="29" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="JoinForecast_di" bpmnElement="JoinForecast">
+        <di:waypoint x="1025" y="374" />
+        <di:waypoint x="1097" y="374" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="JoinFallback_di" bpmnElement="JoinFallback">
+        <di:waypoint x="1025" y="458" />
+        <di:waypoint x="1122" y="458" />
+        <di:waypoint x="1122" y="399" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="SaveCalculation_di" bpmnElement="SaveCalculation">
+        <di:waypoint x="1147" y="374" />
+        <di:waypoint x="1190" y="374" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DeliverResult_di" bpmnElement="DeliverResult">
+        <di:waypoint x="1356" y="374" />
+        <di:waypoint x="1387" y="374" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="WaitForFact_di" bpmnElement="WaitForFact">
+        <di:waypoint x="1423" y="374" />
+        <di:waypoint x="1490" y="374" />
+        <di:waypoint x="1490" y="721" />
+        <di:waypoint x="1423" y="721" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="ProcessFact_di" bpmnElement="ProcessFact">
+        <di:waypoint x="1387" y="721" />
+        <di:waypoint x="1301" y="721" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FinishProcess_di" bpmnElement="FinishProcess">
+        <di:waypoint x="1093" y="721" />
+        <di:waypoint x="1011" y="721" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="RequestMessage_di" bpmnElement="RequestMessage">
+        <di:waypoint x="305" y="206" />
+        <di:waypoint x="305" y="262" />
+        <di:waypoint x="128" y="262" />
+        <di:waypoint x="128" y="356" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="ResultMessage_di" bpmnElement="ResultMessage">
+        <di:waypoint x="1405" y="356" />
+        <di:waypoint x="1405" y="268" />
+        <di:waypoint x="1213" y="268" />
+        <di:waypoint x="1213" y="206" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

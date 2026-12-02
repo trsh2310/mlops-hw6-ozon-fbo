@@ -1,0 +1,36 @@
+---
+title: C4 · Уровень 1. Контекст рекомендаций пополнения FBO
+config:
+  theme: base
+  themeVariables:
+    fontFamily: Arial, sans-serif
+    fontSize: 16px
+    lineColor: "#556c86"
+    edgeLabelBackground: "#ffffff"
+  themeCSS: |
+    text { font-family: Arial, sans-serif; }
+    .edgeLabel rect { opacity: 1 !important; }
+    .flowchartTitleText { font-weight: 700; fill: #17263a; }
+  flowchart:
+    htmlLabels: false
+    nodeSpacing: 30
+    rankSpacing: 58
+    diagramPadding: 26
+    useMaxWidth: false
+---
+flowchart LR
+    seller("Продавец Ozon<br/>[Человек]<br/>Планирует пополнение")
+    fbo("Рекомендации пополнения FBO<br/>[Программная система]<br/>Показывают, сколько единиц<br/>довезти на 7 дней в Ozon Seller")
+    orders("Учёт заказов Ozon<br/>[Внешняя система]")
+    stock("Учёт запасов и поставок FBO<br/>[Внешняя система]")
+
+    seller <-->|"Выбирает товар, кластер и период<br/>Получает количество или статус"| fbo
+    fbo -->|"Получает заказы по дням"| orders
+    fbo -->|"Получает остатки, наличие<br/>и ожидаемые поступления"| stock
+
+    classDef person fill:#18334e,stroke:#18334e,color:#ffffff
+    classDef system fill:#d5f3ed,stroke:#18796e,color:#123932
+    classDef external fill:#f0f3f8,stroke:#8496ac,color:#19314a
+    class seller person
+    class fbo system
+    class orders,stock external

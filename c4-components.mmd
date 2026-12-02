@@ -1,0 +1,37 @@
+---
+title: C4 · Уровень 3. Компоненты сервиса прогноза спроса
+config:
+  theme: base
+  themeVariables:
+    fontFamily: Arial, sans-serif
+    fontSize: 15px
+    lineColor: "#556c86"
+    edgeLabelBackground: "#ffffff"
+  themeCSS: |
+    text { font-family: Arial, sans-serif; }
+    .edgeLabel rect { opacity: 1 !important; }
+    .flowchartTitleText { font-weight: 700; fill: #17263a; }
+  flowchart:
+    htmlLabels: false
+    nodeSpacing: 30
+    rankSpacing: 54
+    diagramPadding: 26
+    useMaxWidth: false
+---
+flowchart LR
+    subgraph ml["Сервис прогноза спроса · граница контейнера"]
+        endpoint("Обработчик прогноза<br/>[Компонент · FastAPI]<br/>Возвращает ответ<br/>Сервису рекомендации FBO")
+        inference("Расчёт квантилей<br/>[Компонент · PyTorch]<br/>Считает p10, p50 и p90<br/>для задачи «Рассчитать прогноз спроса»")
+        features("Сборщик признаков<br/>[Компонент · Python / SQL]<br/>Читает заказы и наличие<br/>из Данных пополнения,<br/>добавляет календарь")
+        loader("Загрузчик модели<br/>[Компонент · Python / S3 API]<br/>Выбирает активную версию<br/>из Реестра моделей<br/>и загружает её артефакт")
+
+        endpoint <-->|"Передаёт ключ снимка<br/>Получает квантили и версию"| inference
+        inference -->|"Получает вектор<br/>по ключу снимка"| features
+        inference -->|"Получает модель<br/>и её версию"| loader
+    end
+
+    classDef component fill:#edf4fc,stroke:#5f7c9a,color:#19314a
+    classDef model fill:#d5f3ed,stroke:#18796e,color:#123932
+    class endpoint,features,loader component
+    class inference model
+    style ml fill:#f8fcfb,stroke:#648e87,stroke-dasharray:6 4,color:#19314a

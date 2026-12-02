@@ -1,0 +1,53 @@
+---
+title: C4 · Уровень 2. Контейнеры рекомендаций пополнения FBO
+config:
+  theme: base
+  themeVariables:
+    fontFamily: Arial, sans-serif
+    fontSize: 15px
+    lineColor: "#556c86"
+    edgeLabelBackground: "#ffffff"
+  themeCSS: |
+    text { font-family: Arial, sans-serif; }
+    .edgeLabel rect { opacity: 1 !important; }
+    .flowchartTitleText { font-weight: 700; fill: #17263a; }
+  flowchart:
+    curve: linear
+    htmlLabels: false
+    nodeSpacing: 30
+    rankSpacing: 54
+    diagramPadding: 26
+    useMaxWidth: false
+---
+flowchart TB
+    seller("Продавец Ozon<br/>[Человек]")
+    orders("Учёт заказов Ozon<br/>[Внешняя система]")
+    stock("Учёт запасов и поставок FBO<br/>[Внешняя система]")
+
+    subgraph fbo["Рекомендации пополнения FBO"]
+        api("Сервис рекомендации FBO<br/>[Веб-приложение · Django]<br/>Считает и показывает объём<br/>в Ozon Seller, пишет исход")
+        ml("Сервис прогноза спроса<br/>[Сервис · FastAPI / PyTorch]<br/>Считает квантили спроса на 7 дней")
+        pipeline("Пайплайн данных и обучения<br/>[Приложение · Airflow]<br/>Готовит данные и обучает,<br/>проверяет и публикует модель")
+        data[("Данные пополнения<br/>[Хранилище · PostgreSQL]<br/>Снимки, история заказов<br/>и наличия, расчёты и факты")]
+        registry[("Реестр моделей<br/>[Хранилище · S3]<br/>Артефакты и указатель<br/>на активную версию")]
+    end
+
+    seller <-->|"Запрашивает расчёт<br/>Видит количество или статус"| api
+    api <-->|"Передаёт ключ снимка<br/>Получает квантили и версию"| ml
+    api -->|"Читает снимок<br/>Записывает исход"| data
+    ml -->|"Читает признаки<br/>по ключу снимка"| data
+    ml -->|"Читает активную<br/>версию и веса"| registry
+    orders -->|"Передаёт заказы<br/>по дням"| pipeline
+    stock -->|"Передаёт остатки,<br/>наличие и партии"| pipeline
+    pipeline -->|"Пишет снимки и факты<br/>Читает примеры"| data
+    pipeline -->|"Публикует<br/>проверенную версию"| registry
+
+    classDef person fill:#18334e,stroke:#18334e,color:#ffffff
+    classDef external fill:#f0f3f8,stroke:#8496ac,color:#19314a
+    classDef app fill:#edf4fc,stroke:#5f7c9a,color:#19314a
+    classDef model fill:#d5f3ed,stroke:#18796e,color:#123932
+    class seller person
+    class orders,stock external
+    class api,data,registry,pipeline app
+    class ml model
+    style fbo fill:#f9fbfe,stroke:#8296ab,stroke-dasharray:6 4,color:#19314a
