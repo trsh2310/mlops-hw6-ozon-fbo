@@ -1,0 +1,83 @@
+---
+title: Рекомендация пополнения товара на 7 дней в Ozon FBO
+config:
+  theme: base
+  htmlLabels: false
+  themeVariables:
+    fontFamily: Arial, sans-serif
+    fontSize: 15px
+    lineColor: "#556c86"
+    edgeLabelBackground: "#ffffff"
+  themeCSS: |
+    text { font-family: Arial, sans-serif; }
+    .edgeLabel rect { opacity: 1 !important; }
+    .flowchartTitleText { font-weight: 700; fill: #17263a; }
+  flowchart:
+    curve: linear
+    nodeSpacing: 30
+    rankSpacing: 38
+    diagramPadding: 26
+    padding: 10
+    useMaxWidth: false
+---
+flowchart TB
+    subgraph Seller["Продавец Ozon"]
+        SellerStart(("Нужно<br/>пополнить товар"))
+        SendRequest("Выбрать товар и кластер,<br/>запросить расчёт на 7 дней")
+        ReadResult("Получить рекомендацию или статус")
+        SellerEnd(("Результат<br/>получен"))
+        SellerStart --> SendRequest --> ReadResult --> SellerEnd
+    end
+
+    subgraph Fbo["Рекомендации пополнения FBO"]
+        subgraph ApiLane["Сервис рекомендации FBO"]
+            RequestReceived(("Запрос<br/>получен"))
+            LoadSnapshot("Загрузить снимок пополнения")
+            ForecastGate{"Прогноз<br/>пригоден?"}
+            Convert("Посчитать объём по p50")
+            Fallback("Применить правило по продажам")
+            Merge{"×"}
+            Save("Записать исход расчёта")
+            SendResult((("Ответ<br/>отправлен")))
+            RequestReceived --> LoadSnapshot
+            ForecastGate -->|"Да"| Convert --> Merge
+            ForecastGate -->|"Нет · сбой, таймаут<br/>или непригодный ответ"| Fallback --> Merge
+            Merge --> Save --> SendResult
+        end
+        subgraph MlLane["Сервис прогноза спроса"]
+            Forecast("Рассчитать прогноз спроса")
+        end
+        subgraph TrainingLane["Пайплайн данных и обучения"]
+            HorizonEnded((("Истекли 7 дней<br/>прогноза")))
+            MatchFact("Сопоставить расчёт<br/>с заказами и наличием")
+            AvailabilityGate{"Товар был в наличии<br/>все 7 дней?"}
+            SaveTrainingExample("Сохранить фактический<br/>спрос как разметку")
+            MarkIncomplete("Пометить наблюдение<br/>как неполное")
+            TrainingExamples[("Данные пополнения<br/>Примеры для следующего обучения")]
+            TrainingExampleReady(("Пример готов<br/>для обучения"))
+            IncompleteMarked(("Наблюдение<br/>помечено"))
+            HorizonEnded --> MatchFact --> AvailabilityGate
+            AvailabilityGate -->|"Да"| SaveTrainingExample --> TrainingExampleReady
+            AvailabilityGate -->|"Нет"| MarkIncomplete --> IncompleteMarked
+            SaveTrainingExample -.->|"Пример с фактическим спросом"| TrainingExamples
+        end
+
+        LoadSnapshot --> Forecast --> ForecastGate
+        SendResult --> HorizonEnded
+    end
+
+    SendRequest -.->|"Товар, кластер, 7 дней"| RequestReceived
+    SendResult -.->|"Количество или статус"| ReadResult
+
+    classDef default fill:#ffffff,stroke:#647991,color:#17263a
+    classDef endEvent stroke-width:3px
+    classDef model fill:#d5f3ed,stroke:#18796e,color:#123932
+    classDef fallback fill:#fff3dc,stroke:#b96c21,color:#7c4313
+    class Forecast model
+    class Fallback fallback
+    class SellerEnd,TrainingExampleReady,IncompleteMarked endEvent
+    style Seller fill:#f9fbfe,stroke:#8296ab
+    style Fbo fill:#f9fbfe,stroke:#8296ab
+    style ApiLane fill:#ffffff,stroke:#8296ab
+    style MlLane fill:#f2faf8,stroke:#8296ab
+    style TrainingLane fill:#f5f8fc,stroke:#8296ab
